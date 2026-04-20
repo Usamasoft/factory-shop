@@ -1,0 +1,236 @@
+// A Factory Shop EPOS — Database Schema
+// Uses SQLite for easy local development. To switch to PostgreSQL:
+//   1. Change provider below to "postgresql"
+//   2. Update DATABASE_URL in .env to a postgres connection string
+//   3. Run: npx prisma migrate dev
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Users & Auth
+// ─────────────────────────────────────────────────────────────
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  passwordHash  String
+  role          String    @default("CASHIER") // ADMIN | STAFF | CASHIER
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  orders        Order[]
+  stockLogs     StockLog[]
+  refundsApproved Refund[] @relation("RefundApprover")
+  activities    ActivityLog[]
+  expenses      Expense[]
+}
+
+// ─────────────────────────────────────────────────────────────
+// Catalog
+// ─────────────────────────────────────────────────────────────
+model Category {
+  id        String     @id @default(cuid())
+  name      String
+  slug      String     @unique
+  parentId  String?
+  parent    Category?  @relation("CategoryToCategory", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Category[] @relation("CategoryToCategory")
+  products  Product[]
+  createdAt DateTime   @default(now())
+}
+
+model Product {
+  id           String           @id @default(cuid())
+  name         String
+  description  String?
+  categoryId   String
+  category     Category         @relation(fields: [categoryId], references: [id])
+  costPrice    Float            @default(0)
+  sellingPrice Float            @default(0)
+  imageUrl     String?
+  isActive     Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  variants     ProductVariant[]
+  offerProducts OfferProduct[]
+}
+
+model ProductVariant {
+  id                 String      @id @default(cuid())
+  productId          String
+  product            Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku                String      @unique
+  size               String?     // S, M, L, XL, 28, 30, Kids-5, etc.
+  color              String?
+  stockQty           Int         @default(0)
+  lowStockThreshold  Int         @default(5)
+  priceOverride      Float?      // optional variant-specific price
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  orderItems         OrderItem[]
+  stockLogs          StockLog[]
+}
+
+// ─────────────────────────────────────────────────────────────
+// Orders
+// ─────────────────────────────────────────────────────────────
+model Order {
+  id              String      @id @default(cuid())
+  orderNo         String      @unique
+  userId          String
+  user            User        @relation(fields: [userId], references: [id])
+  subtotal        Float
+  discountAmt     Float       @default(0)
+  taxAmt          Float       @default(0)
+  total           Float
+  paymentMethod   String      // CASH | CARD | ONLINE
+  status          String      @default("COMPLETED") // COMPLETED | HELD | CANCELLED | REFUNDED | PARTIAL_REFUND
+  customerName    String?
+  customerPhone   String?
+  note            String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  items           OrderItem[]
+  payments        Payment[]
+  refunds         Refund[]
+}
+
+model OrderItem {
+  id           String         @id @default(cuid())
+  orderId      String
+  order        Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId    String
+  variant      ProductVariant @relation(fields: [variantId], references: [id])
+  productName  String         // snapshot
+  variantLabel String?        // snapshot e.g. "L / Blue"
+  qty          Int
+  unitPrice    Float          // snapshot
+  costPrice    Float          // snapshot for profit calc
+  discountAmt  Float          @default(0)
+  lineTotal    Float
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  method    String   // CASH | CARD | ONLINE
+  amount    Float
+  status    String   @default("PAID") // PAID | REFUNDED | PARTIAL_REFUND
+  reference String?
+  createdAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Refunds
+// ─────────────────────────────────────────────────────────────
+model Refund {
+  id            String   @id @default(cuid())
+  orderId       String
+  order         Order    @relation(fields: [orderId], references: [id])
+  reason        String?
+  amount        Float
+  method        String   // CASH | CARD | ONLINE
+  status        String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  approvedById  String?
+  approvedBy    User?    @relation("RefundApprover", fields: [approvedById], references: [id])
+  note          String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// Stock
+// ─────────────────────────────────────────────────────────────
+model StockLog {
+  id         String         @id @default(cuid())
+  variantId  String
+  variant    ProductVariant @relation(fields: [variantId], references: [id])
+  changeQty  Int            // +IN  -OUT
+  type       String         // IN | OUT | ADJUSTMENT | SALE | REFUND
+  note       String?
+  userId     String?
+  user       User?          @relation(fields: [userId], references: [id])
+  createdAt  DateTime       @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Offers
+// ─────────────────────────────────────────────────────────────
+model Offer {
+  id             String         @id @default(cuid())
+  name           String
+  discountType   String         // PERCENT | FIXED
+  discountValue  Float
+  appliesToAll   Boolean        @default(false)
+  startsAt       DateTime
+  endsAt         DateTime
+  isActive       Boolean        @default(true)
+  createdAt      DateTime       @default(now())
+  products       OfferProduct[]
+}
+
+model OfferProduct {
+  id        String  @id @default(cuid())
+  offerId   String
+  offer     Offer   @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([offerId, productId])
+}
+
+// ─────────────────────────────────────────────────────────────
+// Labour / Employees
+// ─────────────────────────────────────────────────────────────
+model Employee {
+  id        String    @id @default(cuid())
+  name      String
+  role      String    // cashier | manager | helper | tailor | other
+  phone     String?
+  salary    Float     @default(0)
+  joinDate  DateTime  @default(now())
+  isActive  Boolean   @default(true)
+  note      String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+// ─────────────────────────────────────────────────────────────
+// Expenses
+// ─────────────────────────────────────────────────────────────
+model Expense {
+  id        String   @id @default(cuid())
+  type      String   // SALARY | PURCHASE | RENT | UTILITY | OTHER
+  amount    Float
+  note      String?
+  date      DateTime @default(now())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+// ─────────────────────────────────────────────────────────────
+// Activity log (audit trail)
+// ─────────────────────────────────────────────────────────────
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String   // CREATE | UPDATE | DELETE | LOGIN | SALE | REFUND
+  entity      String   // Product | Order | Employee | etc.
+  entityId    String?
+  description String?
+  createdAt   DateTime @default(now())
+}
